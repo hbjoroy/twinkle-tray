@@ -1914,12 +1914,39 @@ function getMonitorInputs(monitor, currentInput) {
     return ddcci.getMonitorInputs(monitor, currentInput)
 }
 
+// The handle is outdated (common right after waking), or hasn't been opened yet
+function isStaleMonitorError(e) {
+    return e?.win32Code === 0xC026258D || e?.win32Code === 0xC026258C || e?.message?.startsWith("Monitor not found")
+}
+
+// Unlike brightness, nothing re-applies an input switch that failed. So it's
+// tried again for a few seconds, unless a newer switch replaces it.
+const INPUT_SWITCH_ATTEMPTS = 6
+let latestInputSwitch = {}
+
 async function setVCP(monitor, code, value) {
     if(isDDCBlocked(monitor)) return false;
+    const inputSwitch = (code === 0x60 ? (latestInputSwitch[monitor] = {}) : false)
     if(busyLevel > 0) while(busyLevel > 0) { await wait(100) } // Wait until no longer busy
     try {
         const vcpString = vcpStr(code)
-        let result = ddcci._setVCP(monitor, code, (value * 1))
+        getDDCCI()
+        let result
+        for (let attempt = 1; ; attempt++) {
+            if (inputSwitch && latestInputSwitch[monitor] !== inputSwitch) return false
+            try {
+                result = ddcci._setVCP(monitor, code, (value * 1))
+                break
+            } catch (e) {
+                if (!inputSwitch || attempt >= INPUT_SWITCH_ATTEMPTS || !isStaleMonitorError(e)) throw e
+                console.log(`Couldn't switch input for ${monitor} yet. Trying again.`)
+            }
+            if (attempt > 1) await wait(1000)
+            while(busyLevel > 0) { await wait(100) }
+            withDDCSentinel("refresh", false, () =>
+                ddcci._refresh("fast", true, !settings.disableHighLevel, getDDCBlockedKeys())
+            )
+        }
         if (vcpCache[monitor]?.["vcp_" + vcpString]) {
             vcpCache[monitor]["vcp_" + vcpString][0] = (value * 1)
         }
