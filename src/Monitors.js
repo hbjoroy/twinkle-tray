@@ -1211,6 +1211,7 @@ getHDRDisplays = async (monitors) => {
         lastHDR = displays
         for(const display of displays) {
             const hwid = display.path.split("#")
+            if (!hwid[2]) continue // No device path while the display is being connected or removed
 
             const newDisplay = {
                 key: hwid[2],
@@ -1371,8 +1372,8 @@ let win32Failed = false
 getMonitorsWin32 = () => {
     let foundDisplays = {}
     return new Promise(async (resolve, reject) => {
+        const timeout = setTimeout(() => { win32Failed = true; console.log("getMonitorsWin32 Timed out."); reject({}) }, 4000)
         try {
-            const timeout = setTimeout(() => { win32Failed = true; console.log("getMonitorsWin32 Timed out."); reject({}) }, 4000)
             let displays = []
             const displayConfig = await w32disp.extractDisplayConfig()
 
@@ -1405,10 +1406,12 @@ getMonitorsWin32 = () => {
                 foundDisplays[hwid[2]] = win32Info
             }
 
-            // Return prepared results
-            clearTimeout(timeout)
         } catch (e) {
+            // Expected while displays are being connected or removed, so the
+            // next refresh should try again.
             console.log(`getMonitorsWin32: Failed to get all monitors. (L2)`, e)
+        } finally {
+            clearTimeout(timeout)
         }
         lastWin32 = deepCopy(foundDisplays)
         resolve(foundDisplays)
