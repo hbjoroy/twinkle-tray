@@ -1873,7 +1873,7 @@ async function checkVCP(monitor, code, skipCacheWrite = false, useCachedOnError 
     if(isDDCBlocked(monitor)) return false;
     try {
         let result = ddcci._getVCP(monitor, parseInt(vcpString))
-        if (code === 96) return getMonitorInputs(monitor, result[0])
+        if (code === 96) return withKnownInputs(monitor, getMonitorInputs(monitor, result[0]), result[0])
         if (!skipCacheWrite) {
             if (!vcpCache[monitor]) vcpCache[monitor] = {};
             vcpCache[monitor]["vcp_" + vcpString] = result
@@ -1892,6 +1892,40 @@ async function checkVCP(monitor, code, skipCacheWrite = false, useCachedOnError 
         // Cached value can't be used, so we return false
         return false
     }
+}
+
+// The list of inputs needs a capabilities string, which displays often don't
+// return while waking or switching inputs, and which isn't requested at all after
+// a crash. It never changes for a model, so the last one it reported is kept.
+const inputListsPath = sentinelPathModule.join(sentinelDir, "input-sources.json")
+let inputLists = false
+
+function getInputLists() {
+    if (!inputLists) {
+        try {
+            inputLists = JSON.parse(sentinelFs.readFileSync(inputListsPath, "utf8")) || {}
+        } catch (e) {
+            inputLists = {}
+        }
+    }
+    return inputLists
+}
+
+function withKnownInputs(monitor, inputs, currentInput) {
+    const model = monitor.split("#")[1]
+    const known = getInputLists()[model]
+    if (!inputs?.[1]?.length) {
+        return (Array.isArray(known) && known.length ? [currentInput, [...known]] : inputs)
+    }
+    if (JSON.stringify(known) !== JSON.stringify(inputs[1])) {
+        inputLists[model] = [...inputs[1]]
+        try {
+            sentinelFs.writeFileSync(inputListsPath, JSON.stringify(inputLists))
+        } catch (e) {
+            console.log("Couldn't save the list of inputs", e)
+        }
+    }
+    return inputs
 }
 
 // Input lists come from the capabilities string the last refresh left in the
