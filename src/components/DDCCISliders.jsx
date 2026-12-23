@@ -63,8 +63,7 @@ export default function DDCCISliders(props) {
     }
 
     const changeInputsState = (code) => {
-        const a = [code, [...values["0x60"][1]]]
-        setValueInUse("0x60", a)
+        setValueInUse("0x60", [code, [...monitor.features["0x60"][1]]])
     }
 
     let extraHTML = []
@@ -99,12 +98,16 @@ export default function DDCCISliders(props) {
                     )
                 } else if (vcp === "0x60") {
                     // Input
+                    // Without a capabilities string there's no list of inputs to show
+                    if (!Array.isArray(feature[1])) continue
+                    // The state doesn't have this feature yet when it was found after the first draw
+                    const currentInput = (values["0x60"] || feature)[0]
                     extraHTML.push(
                         <div className="feature-row feature-inputs" key={monitor.key + "_" + vcp}>
                             <div className="feature-icon"><span className="icon vfix">&#xE839;</span></div>
                             <div style={{ display: "flex", flexWrap: "wrap", gap: "3px" }}>
-                                {values["0x60"][1].map(e =>
-                                    <button key={e + monitor.id} className={values["0x60"][0] === e ? "button disabled" : "button"} disabled={values["0x60"][0] === e} onClick={() => { setVCP(monitor.id, parseInt(vcp), e); changeInputsState(e) }}>{inputsData[e]}</button>
+                                {feature[1].map(e =>
+                                    <button key={e + monitor.id} className={currentInput === e ? "button disabled" : "button"} disabled={currentInput === e} onClick={() => { setVCP(monitor.id, parseInt(vcp), e); changeInputsState(e) }}>{inputsData[e]}</button>
                                 )}
                             </div>
                         </div >
