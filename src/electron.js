@@ -26,6 +26,7 @@ const configFilesDir = (isPortable ? path.join(__dirname, "../../config/") : app
 const settingsPath = path.join(configFilesDir, `\\settings${(isDev ? "-dev" : "")}.json`)
 const knownDisplaysPath = path.join(configFilesDir, `\\known-displays${(isDev ? "-dev" : "")}.json`)
 const ddcUnstablePath = path.join(app.getPath("userData"), "ddc-unstable.json")
+const ddcProbeLockPath = path.join(app.getPath("userData"), "ddc-probe.lock")
 
 // Handle multiple instances before continuing
 const singleInstanceLock = app.requestSingleInstanceLock(process.argv)
@@ -343,6 +344,16 @@ function clearDDCSafetyStatus() {
   }
 }
 
+// Ending the monitor thread never lets it remove its own lock, which would then
+// be mistaken for a crash. Only for stops that aren't caused by a hung thread.
+function clearDDCProbeLock() {
+  try {
+    fs.unlinkSync(ddcProbeLockPath)
+  } catch (e) {
+    if (e.code !== "ENOENT") console.log("Couldn't clear DDC/CI probe lock", e)
+  }
+}
+
 async function retryDDCCIValidation(newSettings = { preferredDDCCIMethod: "auto" }) {
   if (ddcSafetyRetryPromise) return ddcSafetyRetryPromise
 
@@ -353,6 +364,7 @@ async function retryDDCCIValidation(newSettings = { preferredDDCCIMethod: "auto"
     sendToAllWindows('settings-updated', settings)
 
     await stopMonitorThread()
+    clearDDCProbeLock()
     const thread = startMonitorThread({ allowWhileWindowsIdle: true })
     if (!thread) throw new Error("Monitor thread could not be restarted for DDC/CI validation.")
     await waitForMonitorThreadReady(thread)
@@ -421,6 +433,7 @@ function startMonitorThread({ allowWhileWindowsIdle = false } = {}) {
   })
   monitorThread.once("exit", (code, signal) => {
     const error = new Error(`Monitor thread exited (code: ${code}, signal: ${signal}).`)
+    if (code === 0x40010004) clearDDCProbeLock() // DBG_TERMINATE_PROCESS: Windows is signing out or shutting down
     recoverMonitorThread(monitorThread, error).then(recovered => {
       if (recovered && !activeCapabilitiesEnrichmentPromise) {
         scheduleMonitorInventoryRecovery()
@@ -1664,7 +1677,10 @@ function restoreGammaRampsOnQuit() {
     // Stop the worker first, so a queued ramp write can't land after the restore
     if (gammaBrightnessTimeout) clearTimeout(gammaBrightnessTimeout)
     gammaBrightnessQueue = {}
-    if (monitorsThreadReal?.exitCode === null) monitorsThreadReal.kill()
+    if (monitorsThreadReal?.exitCode === null) {
+      monitorsThreadReal.kill()
+      clearDDCProbeLock()
+    }
 
     const restored = new Set()
     for (const monitor of Object.values(monitors)) {
@@ -5583,6 +5599,7 @@ powerMonitor.on("resume", async () => {
 
   try {
     await stopMonitorThread()
+    clearDDCProbeLock()
     // If a concurrent recovery path (e.g. the thread's own error handler)
     // already started a replacement, adopt it instead of treating the start
     // as a failure.
